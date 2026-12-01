@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Химия 3D: конструктор молекул</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0f18;color:#ddd;font-family:sans-serif;overflow:hidden;touch-action:none}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:2;padding:8px;background:#1a2030ee;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{background:#2b3550;color:#fff;border:0;border-radius:8px;padding:9px 11px;font-size:15px}
+button.on{background:#3b7bff}
+#info{position:fixed;top:8px;left:8px;right:8px;z-index:2;font-size:15px;background:#1a2030cc;padding:6px 10px;border-radius:8px}
+#hint{font-size:12px;color:#99a;width:100%}
+canvas{display:block}
+</style></head><body>
+<div id="info"></div>
+<div id="bar">
+<span id="els"></span>
+<button id="del">Удалить выбранный</button><button id="clr">Очистить</button>
+<span id="pre"></span>
+<div id="hint">Выберите элемент и нажмите «+» — атом появится. Нажмите атом, затем другой атом — свяжутся (ещё раз — двойная, ещё — тройная, потом разрыв). Атом можно тянуть. Пустое место — вращать камеру.</div>
+</div>
+<script>/*THREE*/</script>
+<script>
+const EL={H:{r:0.45,v:1,c:0xffffff,n:'водород'},C:{r:0.7,v:4,c:0x444444,n:'углерод'},N:{r:0.65,v:3,c:0x3050f8,n:'азот'},O:{r:0.6,v:2,c:0xff2020,n:'кислород'},S:{r:0.85,v:2,c:0xe6c400,n:'сера'},Cl:{r:0.8,v:1,c:0x2ecc40,n:'хлор'}};
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,200);
+scene.add(new THREE.AmbientLight(0xffffff,0.6));
+const dl=new THREE.DirectionalLight(0xffffff,0.9);dl.position.set(5,10,7);scene.add(dl);
+const atoms=[],bonds=[]; // atoms:{el,p,mesh}, bonds:{a,b,o,meshes}
+const sph=new THREE.SphereGeometry(1,24,16),cyl=new THREE.CylinderGeometry(1,1,1,8);
+const bondMat=new THREE.MeshStandardMaterial({color:0xcccccc});
+let cur='H',sel=null;
+const $=id=>document.getElementById(id);
+function addAtom(el,p){
+  const m=new THREE.Mesh(sph,new THREE.MeshStandardMaterial({color:EL[el].c,roughness:0.35}));
+  m.scale.setScalar(EL[el].r);scene.add(m);
+  const a={el,p:p||new THREE.Vector3((Math.random()-.5)*2,(Math.random()-.5)*2,(Math.random()-.5)*2),mesh:m};
+  m.userData.a=a;atoms.push(a);return a;
+}
+function used(a){return bonds.reduce((s,b)=>s+(b.a===a||b.b===a?b.o:0),0)}
+function bondOf(a,b){return bonds.find(x=>(x.a===a&&x.b===b)||(x.a===b&&x.b===a))}
+function setBond(a,b){
+  const x=bondOf(a,b);
+  if(!x){bonds.push({a,b,o:1,meshes:[]});return}
+  x.o++;
+  if(x.o>3){bonds.splice(bonds.indexOf(x),1);x.meshes.forEach(m=>scene.remove(m));}
+}
+function removeAtom(a){
+  for(let i=bonds.length-1;i>=0;i--)if(bonds[i].a===a||bonds[i].b===a){bonds[i].meshes.forEach(m=>scene.remove(m));bonds.splice(i,1)}
+  scene.remove(a.mesh);atoms.splice(atoms.indexOf(a),1);if(sel===a)sel=null;
+}
+function clearAll(){while(atoms.length)removeAtom(atoms[0]);}
+function build(spec){ // spec: {atoms:['O','H','H'], bonds:[[0,1,1],[0,2,1]]}
+  clearAll();const A=spec.atoms.map(e=>addAtom(e));
+  spec.bonds.forEach(([i,j,o])=>{for(let k=0;k<o;k++)setBond(A[i],A[j]);});
+}
+const PRE={
+ 'H₂O вода':{atoms:['O','H','H'],bonds:[[0,1,1],[0,2,1]]},
+ 'CH₄ метан':{atoms:['C','H','H','H','H'],bonds:[[0,1,1],[0,2,1],[0,3,1],[0,4,1]]},
+ 'CO₂':{atoms:['C','O','O'],bonds:[[0,1,2],[0,2,2]]},
+ 'NH₃ аммиак':{atoms:['N','H','H','H'],bonds:[[0,1,1],[0,2,1],[0,3,1]]},
+ 'C₂H₄ этилен':{atoms:['C','C','H','H','H','H'],bonds:[[0,1,2],[0,2,1],[0,3,1],[1,4,1],[1,5,1]]},
+ 'C₂H₂ ацетилен':{atoms:['C','C','H','H'],bonds:[[0,1,3],[0,2,1],[1,3,1]]},
+ 'HCl':{atoms:['H','Cl'],bonds:[[0,1,1]]},
+};
+Object.keys(EL).forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{cur=e;[...$('els').children].forEach(c=>c.classList.toggle('on',c===b))};if(e==='H')b.className='on';$('els').appendChild(b)});
+const plus=document.createElement('button');plus.textContent='+';plus.onclick=()=>{addAtom(cur)};$('els').appendChild(plus);
+Object.keys(PRE).forEach(k=>{const b=document.createElement('button');b.textContent=k;b.onclick=()=>build(PRE[k]);$('pre').appendChild(b)});
+$('del').onclick=()=>{if(sel)removeAtom(sel)};$('clr').onclick=clearAll;
+// физика: пружины связей + отталкивание атомов
+function relax(dragged){
+  const F=atoms.map(()=>new THREE.Vector3());
+  for(let i=0;i<atoms.length;i++)for(let j=i+1;j<atoms.length;j++){
+    const d=atoms[i].p.clone().sub(atoms[j].p),r=Math.max(d.length(),0.2);
+    const rep=d.normalize().multiplyScalar(1.4/(r*r));F[i].add(rep);F[j].sub(rep);}
+  bonds.forEach(b=>{
+    const L0=(EL[b.a.el].r+EL[b.b.el].r)*(b.o==1?1.0:b.o==2?0.88:0.8);
+    const d=b.b.p.clone().sub(b.a.p),r=d.length()||1e-3,s=d.multiplyScalar((r-L0)/r*6);
+    F[atoms.indexOf(b.a)].add(s);F[atoms.indexOf(b.b)].sub(s);});
+  const c=new THREE.Vector3();
+  atoms.forEach((a,i)=>{if(a!==dragged)a.p.addScaledVector(F[i],0.03);c.add(a.p)});
+  if(atoms.length){c.divideScalar(atoms.length);if(!dragged)atoms.forEach(a=>a.p.sub(c));}
+}
+function bondMeshes(b){
+  const n=b.o;while(b.meshes.length<n){const m=new THREE.Mesh(cyl,bondMat);scene.add(m);b.meshes.push(m)}
+  while(b.meshes.length>n)scene.remove(b.meshes.pop());
+  const d=b.b.p.clone().sub(b.a.p),len=d.length()||1e-3,dir=d.clone().normalize();
+  let side=new THREE.Vector3().crossVectors(dir,new THREE.Vector3(0,1,0));if(side.length()<0.1)side.set(1,0,0);side.normalize();
+  const mid=b.a.p.clone().add(b.b.p).multiplyScalar(0.5);
+  b.meshes.forEach((m,i)=>{
+    const off=n==1?0:(i-(n-1)/2)*0.28;
+    m.position.copy(mid).addScaledVector(side,off);
+    m.scale.set(n==1?0.1:0.07,len,n==1?0.1:0.07);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir);});
+}
+function formula(){
+  const cnt={};atoms.forEach(a=>cnt[a.el]=(cnt[a.el]||0)+1);
+  const order=Object.keys(cnt).sort((a,b)=>a==='C'?-1:b==='C'?1:a==='H'?(b==='C'?1:-1):b==='H'?1:a<b?-1:1);
+  const sub='₀₁₂₃₄₅₆₇₈₉';
+  return order.map(e=>e+(cnt[e]>1?String(cnt[e]).split('').map(d=>sub[d]).join(''):'')).join('')||'—';
+}
+function status(){
+  if(!atoms.length)return 'Пусто. Нажмите «+» или выберите готовую молекулу.';
+  const bad=atoms.filter(a=>used(a)!==EL[a.el].v);
+  const free=bad.filter(a=>used(a)<EL[a.el].v).length,over=bad.filter(a=>used(a)>EL[a.el].v).length;
+  const mass=atoms.reduce((s,a)=>s+({H:1.008,C:12.011,N:14.007,O:15.999,S:32.06,Cl:35.45})[a.el],0);
+  let s=formula()+'   M='+mass.toFixed(2)+' г/моль';
+  if(over)s+='  ⚠ лишние связи: '+over;else if(free)s+='  свободных валентностей: '+free;else s+='  ✓ все валентности заполнены';
+  if(sel)s+='  | выбран '+sel.el+' ('+EL[sel.el].n+'), связей '+used(sel)+'/'+EL[sel.el].v;
+  return s;
+}
+// ввод
+let yaw=0.5,pitch=0.3,dist=10,rot=null,dragged=null,pinch=null,downPos=null,moved=false;
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2(),cv=renderer.domElement;
+function pick(e){mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mouse,cam);
+  const h=ray.intersectObjects(atoms.map(a=>a.mesh))[0];return h?h.object.userData.a:null}
+cv.addEventListener('pointerdown',e=>{moved=false;downPos=[e.clientX,e.clientY];const a=pick(e);if(a){dragged=a;}else rot=[e.clientX,e.clientY]});
+addEventListener('pointermove',e=>{
+  if(downPos&&Math.hypot(e.clientX-downPos[0],e.clientY-downPos[1])>6)moved=true;
+  if(dragged&&moved){mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mouse,cam);
+    const n=cam.getWorldDirection(new THREE.Vector3()),pl=new THREE.Plane().setFromNormalAndCoplanarPoint(n,dragged.p),t=new THREE.Vector3();
+    if(ray.ray.intersectPlane(pl,t))dragged.p.copy(t);}
+  else if(rot){yaw-=(e.clientX-rot[0])*0.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-rot[1])*0.01));rot=[e.clientX,e.clientY]}});
+addEventListener('pointerup',()=>{
+  if(dragged&&!moved){ // тап по атому
+    if(sel&&sel!==dragged){setBond(sel,dragged);sel=null}else sel=(sel===dragged?null:dragged);}
+  dragged=null;rot=null;downPos=null});
+addEventListener('wheel',e=>{dist=Math.max(4,Math.min(30,dist+e.deltaY*0.02))});
+cv.addEventListener('touchmove',e=>{if(e.touches.length==2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinch)dist=Math.max(4,Math.min(30,dist*pinch/d));pinch=d;rot=null}},{passive:true});
+cv.addEventListener('touchend',()=>pinch=null);
+addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+build(PRE['H₂O вода']);
+function frame(){
+  for(let k=0;k<3;k++)relax(dragged&&moved?dragged:null);
+  cam.position.set(dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(0,0,0);
+  atoms.forEach(a=>{a.mesh.position.copy(a.p);const s=EL[a.el].r*(a===sel?1.25:1);a.mesh.scale.setScalar(s);
+    a.mesh.material.emissive.setHex(a===sel?0x3366ff:0);});
+  bonds.forEach(bondMeshes);
+  $('info').textContent=status();
+  renderer.render(scene,cam);requestAnimationFrame(frame);
+}
+frame();
+</script></body></html>

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Химия 3D: состояния вещества</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0f18;color:#ddd;font-family:sans-serif;overflow:hidden;touch-action:none}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:2;padding:8px;background:#1a2030dd;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:13px;display:flex;align-items:center;gap:4px}
+input[type=range]{width:120px}
+button{background:#2b3550;color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:14px}
+#info{position:fixed;top:8px;left:8px;z-index:2;font-size:15px;background:#1a2030cc;padding:6px 10px;border-radius:8px}
+canvas{display:block}
+</style></head><body>
+<div id="info"></div>
+<div id="bar">
+<label>Температура <input id="T" type="range" min="0.02" max="2" step="0.01" value="0.1"></label>
+<label>Объём <input id="V" type="range" min="5" max="14" step="0.1" value="7"></label>
+<label>Гравитация <input id="G" type="range" min="0" max="0.3" step="0.01" value="0"></label>
+<button id="heat">Нагреть</button><button id="cool">Охладить</button><button id="rst">Заново</button>
+</div>
+<script>/*THREE*/</script>
+<script>
+const N=125, sigma=1, eps=1, rc=2.5;
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,200);
+scene.add(new THREE.AmbientLight(0xffffff,0.6));
+const dl=new THREE.DirectionalLight(0xffffff,0.9);dl.position.set(5,10,7);scene.add(dl);
+const geo=new THREE.SphereGeometry(0.5,16,12);
+const mat=new THREE.MeshStandardMaterial({color:0x4aa3ff,roughness:0.4});
+const mesh=new THREE.InstancedMesh(geo,mat,N);scene.add(mesh);
+const boxMesh=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color:0x667799}));
+scene.add(boxMesh);
+let L=7,Ttarget=0.1,g=0;
+const x=new Float32Array(N*3),v=new Float32Array(N*3),f=new Float32Array(N*3);
+function init(){
+  const n=5,s=L/n;let k=0;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)for(let m=0;m<n;m++){
+    x[k*3]=(i+0.5)*s-L/2;x[k*3+1]=(j+0.5)*s-L/2;x[k*3+2]=(m+0.5)*s-L/2;
+    for(let d=0;d<3;d++)v[k*3+d]=(Math.random()-0.5)*0.2;k++;}
+}
+function forces(){
+  f.fill(0);let pot=0;
+  for(let i=0;i<N;i++)for(let j=i+1;j<N;j++){
+    let dx=x[i*3]-x[j*3],dy=x[i*3+1]-x[j*3+1],dz=x[i*3+2]-x[j*3+2];
+    const r2=dx*dx+dy*dy+dz*dz;if(r2>rc*rc||r2<1e-6)continue;
+    const s2=sigma*sigma/Math.max(r2,0.5),s6=s2*s2*s2;
+    let F=24*eps*(2*s6*s6-s6)/Math.max(r2,0.5);
+    F=Math.min(F,200);pot+=4*eps*(s6*s6-s6);
+    f[i*3]+=F*dx;f[i*3+1]+=F*dy;f[i*3+2]+=F*dz;
+    f[j*3]-=F*dx;f[j*3+1]-=F*dy;f[j*3+2]-=F*dz;}
+  for(let i=0;i<N;i++)f[i*3+1]-=g;
+}
+const dt=0.004;
+function step(){
+  for(let i=0;i<N*3;i++){v[i]+=0.5*dt*f[i];x[i]+=dt*v[i];}
+  const h=L/2-0.5;
+  for(let i=0;i<N;i++)for(let d=0;d<3;d++){const p=i*3+d;
+    if(x[p]>h){x[p]=h;v[p]=-Math.abs(v[p]);}else if(x[p]<-h){x[p]=-h;v[p]=Math.abs(v[p]);}}
+  forces();
+  for(let i=0;i<N*3;i++)v[i]+=0.5*dt*f[i];
+}
+function thermostat(){
+  let ke=0;for(let i=0;i<N*3;i++)ke+=v[i]*v[i];
+  const T=ke/(3*N);const s=Math.sqrt(1+0.05*(Ttarget/Math.max(T,1e-6)-1));
+  for(let i=0;i<N*3;i++)v[i]*=s;return T;
+}
+const $=id=>document.getElementById(id);
+$('T').oninput=e=>Ttarget=+e.target.value;
+$('V').oninput=e=>{L=+e.target.value;};
+$('G').oninput=e=>g=+e.target.value;
+$('heat').onclick=()=>{Ttarget=Math.min(2,Ttarget+0.2);$('T').value=Ttarget};
+$('cool').onclick=()=>{Ttarget=Math.max(0.02,Ttarget-0.2);$('T').value=Ttarget};
+$('rst').onclick=()=>{L=+$('V').value;init();forces();};
+// камера: вращение пальцем/мышью, зум колесом/щипком
+let yaw=0.6,pitch=0.4,dist=16,drag=null,pinch=null;
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY]});
+addEventListener('pointerup',()=>drag=null);
+addEventListener('pointermove',e=>{if(!drag)return;yaw-=(e.clientX-drag[0])*0.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-drag[1])*0.01));drag=[e.clientX,e.clientY]});
+addEventListener('wheel',e=>{dist=Math.max(6,Math.min(40,dist+e.deltaY*0.02))});
+cv.addEventListener('touchmove',e=>{if(e.touches.length==2){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinch)dist=Math.max(6,Math.min(40,dist*pinch/d));pinch=d;drag=null}},{passive:true});
+cv.addEventListener('touchend',()=>pinch=null);
+addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+const m4=new THREE.Matrix4(),col=new THREE.Color();
+init();forces();
+function frame(){
+  for(let k=0;k<8;k++){step();}
+  const T=thermostat();
+  boxMesh.scale.setScalar(L);
+  cam.position.set(dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(0,0,0);
+  for(let i=0;i<N;i++){m4.makeTranslation(x[i*3],x[i*3+1],x[i*3+2]);mesh.setMatrixAt(i,m4);
+    const sp=Math.min(1,Math.hypot(v[i*3],v[i*3+1],v[i*3+2])/1.5);col.setHSL(0.6-0.6*sp,0.8,0.55);mesh.setColorAt(i,col);}
+  mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
+  const rho=N/(L*L*L);
+  let st=Ttarget<0.4&&rho>0.6?'твёрдое / лёд':Ttarget<1.0&&rho>0.3?'жидкость':'газ / пар';
+  if(rho<0.3&&Ttarget<0.4)st='конденсация / жидкость + пар';
+  $('info').textContent='T='+T.toFixed(2)+'  плотность '+rho.toFixed(2)+'  →  '+st;
+  renderer.render(scene,cam);requestAnimationFrame(frame);
+}
+frame();
+</script></body></html>
